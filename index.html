@@ -232,7 +232,7 @@ function lock() {
   clearing = { rows:full, t:0, meshes: full.flatMap(r => board[r].map(c => c.mesh)) };
 }
 function finishClear() {
-  for (const r of clearing.rows) for (let c = 0; c < COLS; c++) if (board[r][c]) boardGroup.remove(board[r][c].mesh);
+  for (const r of clearing.rows) for (let c = 0; c < COLS; c++) if (board[r][c]) { boardGroup.remove(board[r][c].mesh); board[r][c] = null; }
   const rows = clearing.rows;
   let w = ROWS - 1;
   for (let r = ROWS-1; r >= 0; r--) {
