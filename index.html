@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>TETRIS 3D · three.js</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#05060d;color:#e9edff;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    -webkit-tap-highlight-color:transparent;touch-action:none}
+  #stage{position:fixed;inset:0 160px 0 0}
+  #stage canvas{display:block;width:100%;height:100%}
+  #side{position:fixed;top:0;right:0;bottom:0;width:160px;padding:14px 12px;
+    display:flex;flex-direction:column;gap:10px;
+    background:linear-gradient(180deg,rgba(22,28,58,.92),rgba(7,9,20,.96));
+    border-left:1px solid rgba(130,160,255,.18)}
+  .panel{background:rgba(255,255,255,.04);border:1px solid rgba(140,170,255,.14);
+    border-radius:12px;padding:10px}
+  .label{font-size:9px;letter-spacing:.22em;text-transform:uppercase;opacity:.5}
+  .value{font-size:19px;font-weight:700;line-height:1.25;text-shadow:0 0 18px rgba(120,170,255,.6)}
+  .mini{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);
+    gap:3px;width:92px;height:66px;margin:6px auto 2px}
+  .mini i{display:block;border-radius:3px;background:rgba(255,255,255,.035)}
+  #keys{font-size:10px;line-height:1.75;opacity:.5}
+  #overlay{position:fixed;inset:0;display:none;place-items:center;z-index:10;
+    background:rgba(4,6,14,.78);backdrop-filter:blur(6px)}
+  #overlay.show{display:grid}
+  .card{text-align:center;padding:28px 34px;border-radius:18px;
+    background:rgba(16,20,42,.9);border:1px solid rgba(140,170,255,.22);
+    box-shadow:0 30px 80px rgba(0,0,0,.6)}
+  .card h1{margin:0 0 6px;font-size:38px;letter-spacing:.14em}
+  .card h1 span{color:#22d3ee;text-shadow:0 0 24px #22d3ee}
+  .card p{margin:0 0 18px;font-size:12px;opacity:.7;line-height:1.7}
+  button{cursor:pointer;font:inherit;font-weight:700;letter-spacing:.1em;color:#04060f;
+    background:linear-gradient(180deg,#5eead4,#22d3ee);border:0;border-radius:10px;
+    padding:11px 26px;box-shadow:0 8px 30px rgba(34,211,238,.45)}
+  @media(max-width:640px){
+    #stage{inset:0 0 112px 0}
+    #side{top:auto;height:112px;width:auto;flex-direction:row;align-items:center;
+      justify-content:space-around;border-left:0;border-top:1px solid rgba(130,160,255,.18)}
+    .panel{padding:6px 10px}.mini{width:58px;height:40px}#keys{display:none}.value{font-size:15px}
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="side">
+  <div class="panel"><div class="label">Next</div><div class="mini" id="next"></div></div>
+  <div class="panel"><div class="label">Hold</div><div class="mini" id="hold"></div></div>
+  <div class="panel"><div class="label">Score</div><div class="value" id="score">0</div></div>
+  <div class="panel"><div class="label">Lines / Level</div><div class="value"><span id="lines">0</span> / <span id="level">1</span></div></div>
+  <div class="panel" id="keys">
+    ← → движение<br>↑ / X — поворот<br>Z — против часовой<br>↓ — мягкое падение<br>
+    Space — сброс<br>C — hold<br>P — пауза
+  </div>
+</div>
+
+<div id="overlay" class="show"><div class="card">
+  <h1>TETRIS<span>3D</span></h1>
+  <p id="ov-text">Классика на three.js<br>Стрелки — движение · Space — сброс · C — hold</p>
+  <button id="ov-btn">Играть</button>
+</div></div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+/* ================= КОНСТАНТЫ ================= */
+const COLS = 10, ROWS = 20, CLEAR_MS = 260;
+const COLORS = { I:0x22d3ee, O:0xfacc15, T:0xa855f7, S:0x22c55e, Z:0xef4444, J:0x3b82f6, L:0xf97316 };
+const SHAPES = {
+  I:{n:4,c:[[0,1],[1,1],[2,1],[3,1]]},
+  O:{n:2,c:[[0,0],[1,0],[0,1],[1,1]]},
+  T:{n:3,c:[[1,0],[0,1],[1,1],[2,1]]},
+  S:{n:3,c:[[1,0],[2,0],[0,1],[1,1]]},
+  Z:{n:3,c:[[0,0],[1,0],[1,1],[2,1]]},
+  J:{n:3,c:[[0,0],[0,1],[1,1],[2,1]]},
+  L:{n:3,c:[[2,0],[0,1],[1,1],[2,1]]}
+};
+const TYPES = Object.keys(SHAPES);
+const MINROW = {}; // смещение, чтобы каждая фигура рождалась у верхней стенки
+for (const t of TYPES) MINROW[t] = Math.min(...SHAPES[t].c.map(c => c[1]));
+
+// все 4 поворота каждой фигуры
+const ROT = {};
+for (const t of TYPES) {
+  const { n, c } = SHAPES[t], arr = [c];
+  for (let i = 1; i < 4; i++) arr.push(arr[i-1].map(([x,y]) => [n-1-y, x]));
+  ROT[t] = arr;
+}
+const KICKS = [[0,0],[-1,0],[1,0],[0,-1],[-2,0],[2,0],[0,1],[-1,-1],[1,-1]];
+
+/* ================= СЦЕНА ================= */
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x05060d, 26, 60);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+let camDist = 30;
+
+scene.add(new THREE.AmbientLight(0x8899ff, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 1.5);
+key.position.set(7, 13, 16); key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+Object.assign(key.shadow.camera, { left:-14, right:14, top:16, bottom:-16, near:1, far:60 });
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x22d3ee, 0.7); rim.position.set(-9, -6, 8); scene.add(rim);
+
+// фон поля с сеткой
+function gridTexture() {
+  const cv = document.createElement('canvas'); cv.width = COLS*32; cv.height = ROWS*32;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#080c1a'; g.fillRect(0,0,cv.width,cv.height);
+  g.strokeStyle = 'rgba(120,150,255,.13)'; g.lineWidth = 1;
+  for (let x=0;x<=COLS;x++){ g.beginPath(); g.moveTo(x*32+.5,0); g.lineTo(x*32+.5,ROWS*32); g.stroke(); }
+  for (let y=0;y<=ROWS;y++){ g.beginPath(); g.moveTo(0,y*32+.5); g.lineTo(COLS*32,y*32+.5); g.stroke(); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const back = new THREE.Mesh(
+  new THREE.PlaneGeometry(COLS, ROWS),
+  new THREE.MeshStandardMaterial({ map:gridTexture(), roughness:.95, metalness:0 })
+);
+back.position.z = -0.65; back.receiveShadow = true; scene.add(back);
+
+// рамка
+const pts = [[-COLS/2,-ROWS/2],[-COLS/2,ROWS/2],[COLS/2,ROWS/2],[COLS/2,-ROWS/2],[-COLS/2,-ROWS/2]]
+  .map(([x,y]) => new THREE.Vector3(x,y,0.62));
+scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+  new THREE.LineBasicMaterial({ color:0x5b6cc4, transparent:true, opacity:.55 })));
+
+const boxGeo = new THREE.BoxGeometry(0.92, 0.92, 0.92);
+const matCache = new Map(), ghostCache = new Map();
+const mat = c => matCache.get(c) || matCache.set(c, new THREE.MeshStandardMaterial({
+  color:c, roughness:.32, metalness:.3, emissive:c, emissiveIntensity:.14 })).get(c);
+const gmat = c => ghostCache.get(c) || ghostCache.set(c, new THREE.MeshBasicMaterial({
+  color:c, transparent:true, opacity:.16, depthWrite:false })).get(c);
+
+const boardGroup = new THREE.Group(), pieceGroup = new THREE.Group(), ghostGroup = new THREE.Group();
+scene.add(boardGroup, pieceGroup, ghostGroup);
+const clearGroup = g => { while (g.children.length) g.remove(g.children[0]); };
+
+/* ================= ЛОГИКА ================= */
+let board, piece, queue, bag, holdType, canHold;
+let score, lines, level, dropInterval, dropTimer, clearing, state = 'menu';
+
+const pos = (c, r, z = 0) => new THREE.Vector3(c - (COLS-1)/2, (ROWS-1)/2 - r, z);
+
+function refill(){ while (queue.length < 4) {
+  if (!bag.length) { bag = TYPES.slice(); for (let i=bag.length-1;i>0;i--){ const j=Math.random()*(i+1)|0; [bag[i],bag[j]]=[bag[j],bag[i]]; } }
+  queue.push(bag.pop());
+}}
+const cellsOf = p => ROT[p.type][p.rot].map(([x,y]) => [p.x+x, p.y+y]);
+function collides(x, y, rot) {
+  for (const [cx,cy] of ROT[piece.type][rot]) {
+    const c = x+cx, r = y+cy;
+    if (c < 0 || c >= COLS || r >= ROWS) return true;
+    if (r >= 0 && board[r][c]) return true;
+  }
+  return false;
+}
+
+function spawn(type) {
+  const t = (type === undefined) ? queue.shift() : type;
+  refill();
+  const { n } = SHAPES[t];
+  clearGroup(pieceGroup); clearGroup(ghostGroup);
+  piece = { type:t, rot:0, x:Math.floor((COLS-n)/2), y:-MINROW[t], meshes:[] };
+  for (const _ of ROT[t]) {
+    const m = new THREE.Mesh(boxGeo, mat(COLORS[t]));
+    m.castShadow = true; pieceGroup.add(m); piece.meshes.push(m);
+  }
+  for (const [cx,cy] of ROT[t]) {
+    const m = new THREE.Mesh(boxGeo, gmat(COLORS[t])); ghostGroup.add(m);
+  }
+  syncMeshes(); updateGhost(); drawPreview('next', queue[0]);
+  if (collides(piece.x, piece.y, piece.rot)) gameOver();
+}
+function syncMeshes() {
+  const cells = cellsOf(piece);
+  piece.meshes.forEach((m,i) => m.position.copy(pos(cells[i][0], cells[i][1], 0.05)));
+}
+function updateGhost() {
+  let gy = piece.y;
+  while (!collides(piece.x, gy+1, piece.rot)) gy++;
+  const cells = ROT[piece.type][piece.rot];
+  ghostGroup.children.forEach((m,i) => m.position.copy(pos(piece.x+cells[i][0], gy+cells[i][1], 0.05)));
+}
+
+function move(dx){ if (piece && !clearing && !collides(piece.x+dx, piece.y, piece.rot)) { piece.x += dx; syncMeshes(); updateGhost(); } }
+function rotate(dir){
+  if (!piece || clearing) return;
+  const r = (piece.rot + (dir > 0 ? 1 : 3)) % 4;
+  if (piece.type === 'O') { piece.rot = r; return; }
+  for (const [kx,ky] of KICKS)
+    if (!collides(piece.x+kx, piece.y-ky, r)) { piece.rot = r; piece.x += kx; piece.y -= ky; syncMeshes(); updateGhost(); return; }
+}
+function gravity(soft){
+  if (!piece || collides(piece.x, piece.y+1, piece.rot)) return lock();
+  piece.y++; if (soft) score++; syncMeshes(); updateGhost();
+}
+function hardDrop(){
+  if (!piece || clearing) return;
+  let d = 0; while (!collides(piece.x, piece.y+1, piece.rot)) { piece.y++; d++; }
+  score += d*2; syncMeshes(); lock();
+}
+function doHold(){
+  if (!piece || clearing || !canHold) return;
+  const prev = holdType; holdType = piece.type; canHold = false;
+  spawn(prev === null ? undefined : prev);
+  drawPreview('hold', holdType);
+}
+
+function lock() {
+  let topOut = false;
+  for (const [c,r] of cellsOf(piece)) {
+    if (r < 0) { topOut = true; continue; }
+    const m = new THREE.Mesh(boxGeo, mat(COLORS[piece.type]));
+    m.position.copy(pos(c,r)); m.castShadow = m.receiveShadow = true;
+    boardGroup.add(m); board[r][c] = { mesh:m };
+  }
+  clearGroup(pieceGroup); clearGroup(ghostGroup); piece = null;
+  if (topOut) return gameOver();
+  const full = [];
+  for (let r = 0; r < ROWS; r++) if (board[r].every(v => v)) full.push(r);
+  if (!full.length) return afterLock();
+  clearing = { rows:full, t:0, meshes: full.flatMap(r => board[r].map(c => c.mesh)) };
+}
+function finishClear() {
+  for (const r of clearing.rows) for (let c = 0; c < COLS; c++) if (board[r][c]) boardGroup.remove(board[r][c].mesh);
+  const rows = clearing.rows;
+  let w = ROWS - 1;
+  for (let r = ROWS-1; r >= 0; r--) {
+    if (rows.includes(r)) continue;
+    if (w !== r) for (let c = 0; c < COLS; c++) {
+      const cell = board[r][c];
+      if (cell) { board[w][c] = cell; board[r][c] = null; cell.mesh.position.copy(pos(c,w)); }
+    }
+    w--;
+  }
+  const gain = [0,100,300,500,800][rows.length] * level;
+  score += gain; lines += rows.length;
+  level = 1 + Math.floor(lines / 10);
+  dropInterval = Math.max(90, 800 - (level-1) * 68);
+  clearing = null; afterLock();
+}
+function afterLock(){ canHold = true; spawn(); }
+function gameOver(){ state = 'over'; showOverlay('Игра окончена', 'Счёт: ' + score, 'Заново'); }
+
+/* ================= HUD ================= */
+const $ = id => document.getElementById(id);
+function drawPreview(id, type) {
+  const box = $(id); box.innerHTML = '';
+  const cells = [];
+  if (type) for (const [x,y] of SHAPES[type].c) {
+    const ox = (4 - SHAPES[type].n) >> 1, oy = (4 - SHAPES[type].n) >> 1;
+    cells.push((y+oy)*4 + (x+ox));
+  }
+  for (let i = 0; i < 16; i++) {
+    const el = document.createElement('i');
+    if (cells.includes(i)) {
+      const hex = '#' + COLORS[type].toString(16).padStart(6,'0');
+      el.style.background = hex; el.style.boxShadow = '0 0 10px ' + hex;
+    }
+    box.appendChild(el);
+  }
+}
+function hud(){ $('score').textContent = score; $('lines').textContent = lines; $('level').textContent = level; }
+function showOverlay(title, text, btn) {
+  $('overlay').classList.add('show');
+  $('ov-text').innerHTML = title ? `<b>${title}</b><br>${text}` : text;
+  $('ov-btn').textContent = btn;
+}
+const hideOverlay = () => $('overlay').classList.remove('show');
+
+function reset() {
+  clearGroup(boardGroup); clearGroup(pieceGroup); clearGroup(ghostGroup);
+  board = Array.from({ length:ROWS }, () => Array(COLS).fill(null));
+  bag = []; queue = []; refill();
+  holdType = null; canHold = true;
+  score = 0; lines = 0; level = 1; dropInterval = 800; dropTimer = 0; clearing = null;
+  drawPreview('hold', null); hud();
+  state = 'play'; hideOverlay();
+  spawn();
+}
+
+/* ================= УПРАВЛЕНИЕ ================= */
+$('ov-btn').onclick = () => {
+  if (state === 'pause') { state = 'play'; hideOverlay(); } else reset();
+};
+addEventListener('keydown', e => {
+  const c = e.code;
+  if (['ArrowLeft','ArrowRight','ArrowDown','ArrowUp','Space'].includes(c)) e.preventDefault();
+  if (state === 'menu' || state === 'over') { if (c === 'Space' || c === 'Enter') reset(); return; }
+  if (c === 'KeyP' || c === 'Escape') {
+    state = state === 'play' ? 'pause' : 'play';
+    state === 'pause' ? showOverlay('Пауза', '', 'Продолжить') : hideOverlay();
+    return;
+  }
+  if (state !== 'play' || clearing) return;
+  switch (c) {
+    case 'ArrowLeft':  return move(-1);
+    case 'ArrowRight': return move(1);
+    case 'ArrowDown':  return gravity(true);
+    case 'ArrowUp': case 'KeyX': return rotate(1);
+    case 'KeyZ':  return rotate(-1);
+    case 'Space': return hardDrop();
+    case 'KeyC':  return doHold();
+  }
+});
+// тач: тап = поворот, свайп = движение, вниз = сброс, влево/вправо drag
+let t0 = null, lx = 0, ly = 0;
+stage.addEventListener('touchstart', e => { const t = e.touches[0]; t0 = { t:performance.now() }; lx = t.clientX; ly = t.clientY; e.preventDefault(); }, { passive:false });
+stage.addEventListener('touchmove', e => {
+  const t = e.touches[0];
+  while (t.clientX - lx > 26) { move(1);  lx += 26; }
+  while (lx - t.clientX > 26) { move(-1); lx -= 26; }
+  if (t.clientY - ly > 44) { gravity(true); ly = t.clientY; }
+  e.preventDefault();
+}, { passive:false });
+stage.addEventListener('touchend', e => {
+  const t = e.changedTouches[0];
+  if (state !== 'play' || clearing) return;
+  const dx = t.clientX - lx, dy = t.clientY - ly, dt = performance.now() - t0.t;
+  if (dt < 260 && Math.abs(dx) < 14 && Math.abs(dy) < 14) rotate(1);
+  else if (dy > 60 && dt < 260) hardDrop();
+  else if (dy < -60) doHold();
+  e.preventDefault();
+}, { passive:false });
+
+/* ================= ЦИКЛ ================= */
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight, aspect = w/h;
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  renderer.setSize(w, h, false);
+  const vFov = camera.fov * Math.PI/180;
+  let d = ((ROWS + 3)/2) / Math.tan(vFov/2);
+  const hFov = 2 * Math.atan(Math.tan(vFov/2) * aspect);
+  d = Math.max(d, ((COLS + 2)/2) / Math.tan(hFov/2));
+  camDist = d;
+  camera.aspect = aspect; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(120, now - last); last = now;
+
+  if (state === 'play') {
+    if (clearing) {
+      clearing.t += dt;
+      const k = Math.min(1, clearing.t / CLEAR_MS);
+      for (const m of clearing.meshes) { m.scale.setScalar(1 - k); m.rotation.z = k * 3; m.position.z = 0.05 + k * 2; }
+      if (k >= 1) finishClear();
+    } else if (piece) {
+      dropTimer += dt;
+      if (dropTimer >= dropInterval) { dropTimer = 0; gravity(false); }
+    }
+  }
+  hud();
+  camera.position.set(Math.sin(now*0.0002)*0.5, -3.4 + Math.cos(now*0.00025)*0.35, camDist);
+  camera.lookAt(0, 0, 0);
+  renderer.render(scene, camera);
+}
+
+resize();
+board = Array.from({ length:ROWS }, () => Array(COLS).fill(null));
+queue = []; bag = []; refill(); score = 0; lines = 0; level = 1; holdType = null;
+dropInterval = 800; dropTimer = 0; clearing = null;
+drawPreview('next', null); drawPreview('hold', null);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
