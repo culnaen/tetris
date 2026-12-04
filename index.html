@@ -134,10 +134,116 @@ const pts = [[-COLS/2,-ROWS/2],[-COLS/2,ROWS/2],[COLS/2,ROWS/2],[COLS/2,-ROWS/2]
 scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
   new THREE.LineBasicMaterial({ color:0x5b6cc4, transparent:true, opacity:.55 })));
 
+
+// ===== ТЕМУРЫ ФИГУР: каждая фигура случайно получает свой «скин» =====
+const SKINS = ['sandwich', 'fluffy', 'kitty', 'waffle'];
+const randSkin = () => SKINS[Math.random()*SKINS.length|0];
+const hexOf = c => '#' + c.toString(16).padStart(6,'0');
+
+// затемнение/осветление цвета: amt>0 — к белому, amt<0 — к чёрному
+function shade(c, amt, alpha = 1) {
+  const t = amt > 0 ? 255 : 0, p = Math.abs(amt), f = v => Math.round(v + (t - v) * p);
+  const [r, g, b] = [f(c>>16&255), f(c>>8&255), f(c&255)];
+  return alpha < 1 ? `rgba(${r},${g},${b},${alpha})` : `rgb(${r},${g},${b})`;
+}
+
+function rr(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x+r, y);
+  g.arcTo(x+w, y, x+w, y+h, r); g.arcTo(x+w, y+h, x, y+h, r);
+  g.arcTo(x, y+h, x, y, r); g.arcTo(x, y, x+w, y, r); g.closePath();
+}
+
+function drawSkin(g, color, skin) {
+  const S = 128;
+  if (skin === 'sandwich') {
+    g.fillStyle = shade(color, .42); g.fillRect(0, 0, S, S);                          // хлеб
+    g.strokeStyle = shade(color, -.38); g.lineWidth = 9; g.strokeRect(4.5, 4.5, S-9, S-9); // корка
+    const wave = (y, h, col, k) => {                                                  // волнистая начинка
+      g.fillStyle = col; g.beginPath(); g.moveTo(10, y);
+      for (let x = 10; x <= S-10; x += 6) g.lineTo(x, y + Math.sin(x*k)*3);
+      for (let x = S-10; x >= 10; x -= 6) g.lineTo(x, y + h + Math.sin(x*k+2)*3);
+      g.closePath(); g.fill();
+    };
+    wave(34, 13, '#ffd23f', .21);                                                     // сыр
+    wave(56, 11, '#79c043', .17);                                                     // салат
+    g.fillStyle = '#e5484d';                                                          // помидоры
+    for (const x of [40, 88]) { g.beginPath(); g.arc(x, 90, 13, 0, 7); g.fill(); }
+    g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(12, 12, S-24, 7);               // блик
+  } else if (skin === 'fluffy') {
+    const gr = g.createRadialGradient(S*.42, S*.36, 8, S*.5, S*.5, S*.72);
+    gr.addColorStop(0, shade(color, .5)); gr.addColorStop(1, shade(color, -.18));
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 520; i++) {                                                   // шерсть
+      const x = Math.random()*S, y = Math.random()*S, a = Math.random()*Math.PI, l = 4 + Math.random()*6;
+      g.strokeStyle = Math.random() < .5 ? shade(color, .65, .5) : shade(color, -.5, .45);
+      g.lineWidth = 1 + Math.random();
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a)*l, y + Math.sin(a)*l); g.stroke();
+    }
+  } else if (skin === 'kitty') {
+    g.fillStyle = hexOf(color); g.fillRect(0, 0, S, S);
+    const gr = g.createLinearGradient(0, 0, 0, S);
+    gr.addColorStop(0, 'rgba(255,255,255,.14)'); gr.addColorStop(1, 'rgba(0,0,0,.14)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    const ear = (x, d) => {                                                           // розовые ушки
+      g.fillStyle = '#ff8fb8';
+      g.beginPath(); g.moveTo(x, 4); g.lineTo(x + 36*d, 10); g.lineTo(x + 12*d, 46); g.closePath(); g.fill();
+      g.fillStyle = '#ffc7dd';
+      g.beginPath(); g.moveTo(x + 7*d, 13); g.lineTo(x + 26*d, 16); g.lineTo(x + 13*d, 38); g.closePath(); g.fill();
+    };
+    ear(6, 1); ear(S-6, -1);
+    g.fillStyle = '#20263a';                                                          // глаза
+    for (const x of [46, 82]) { g.beginPath(); g.ellipse(x, 70, 9, 12, 0, 0, 7); g.fill(); }
+    g.fillStyle = '#fff';
+    for (const x of [49, 85]) { g.beginPath(); g.arc(x, 66, 3.2, 0, 7); g.fill(); }
+    g.fillStyle = '#ff8fb8';                                                          // нос
+    g.beginPath(); g.moveTo(64, 94); g.lineTo(57, 86); g.lineTo(71, 86); g.closePath(); g.fill();
+    g.strokeStyle = '#20263a'; g.lineWidth = 2.4;                                     // ротик
+    g.beginPath(); g.moveTo(64, 94); g.quadraticCurveTo(58, 102, 52, 97);
+    g.moveTo(64, 94); g.quadraticCurveTo(70, 102, 76, 97); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.6;                        // усы
+    for (const [x1,y1,x2,y2] of [[40,88,14,84],[40,93,13,95],[88,88,114,84],[88,93,115,95]]) {
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    }
+    g.fillStyle = 'rgba(255,110,160,.4)';                                             // румянец
+    for (const x of [28, 100]) { g.beginPath(); g.arc(x, 96, 8, 0, 7); g.fill(); }
+  } else {                                                                            // вафля
+    g.fillStyle = shade(color, .12); g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const x = 12 + i*36, y = 12 + j*36;
+      g.fillStyle = shade(color, -.42); rr(g, x, y, 28, 28, 7); g.fill();
+      g.strokeStyle = shade(color, .55, .8); g.lineWidth = 2; rr(g, x+1.5, y+1.5, 25, 25, 6); g.stroke();
+    }
+    g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 5;                          // сироп
+    g.beginPath(); g.moveTo(-10, 40); g.quadraticCurveTo(64, 8, 138, 52); g.stroke();
+  }
+}
+
+const skinCanvasCache = new Map();
+function skinCanvas(color, skin) {
+  const key = color + '|' + skin;
+  if (!skinCanvasCache.has(key)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    drawSkin(cv.getContext('2d'), color, skin);
+    skinCanvasCache.set(key, cv);
+  }
+  return skinCanvasCache.get(key);
+}
+const skinURLCache = new Map();
+const skinURL = (color, skin) => {
+  const key = color + '|' + skin;
+  if (!skinURLCache.has(key)) skinURLCache.set(key, skinCanvas(color, skin).toDataURL());
+  return skinURLCache.get(key);
+};
+
 const boxGeo = new THREE.BoxGeometry(0.92, 0.92, 0.92);
 const matCache = new Map(), ghostCache = new Map();
-const mat = c => matCache.get(c) || matCache.set(c, new THREE.MeshStandardMaterial({
-  color:c, roughness:.32, metalness:.3, emissive:c, emissiveIntensity:.14 })).get(c);
+const mat = (c, skin) => {
+  const key = c + '|' + (skin || '');
+  if (matCache.has(key)) return matCache.get(key);
+  const m = new THREE.MeshStandardMaterial({ color: skin ? 0xffffff : c, roughness:.32, metalness:.3, emissive:c, emissiveIntensity:.14 });
+  if (skin) { const t = new THREE.CanvasTexture(skinCanvas(c, skin)); t.colorSpace = THREE.SRGBColorSpace; m.map = m.bumpMap = t; m.bumpScale = .02; }
+  matCache.set(key, m); return m;
+};
 const gmat = c => ghostCache.get(c) || ghostCache.set(c, new THREE.MeshBasicMaterial({
   color:c, transparent:true, opacity:.16, depthWrite:false })).get(c);
 
@@ -153,7 +259,7 @@ const pos = (c, r, z = 0) => new THREE.Vector3(c - (COLS-1)/2, (ROWS-1)/2 - r, z
 
 function refill(){ while (queue.length < 4) {
   if (!bag.length) { bag = TYPES.slice(); for (let i=bag.length-1;i>0;i--){ const j=Math.random()*(i+1)|0; [bag[i],bag[j]]=[bag[j],bag[i]]; } }
-  queue.push(bag.pop());
+  queue.push({ type: bag.pop(), skin: randSkin() });
 }}
 const cellsOf = p => ROT[p.type][p.rot].map(([x,y]) => [p.x+x, p.y+y]);
 function collides(x, y, rot) {
@@ -166,13 +272,14 @@ function collides(x, y, rot) {
 }
 
 function spawn(type) {
-  const t = (type === undefined) ? queue.shift() : type;
+  const it = (type === undefined) ? queue.shift() : type;
   refill();
+  const t = it.type, skin = it.skin;
   const { n } = SHAPES[t];
   clearGroup(pieceGroup); clearGroup(ghostGroup);
-  piece = { type:t, rot:0, x:Math.floor((COLS-n)/2), y:-MINROW[t], meshes:[] };
+  piece = { type:t, skin, rot:0, x:Math.floor((COLS-n)/2), y:-MINROW[t], meshes:[] };
   for (const _ of ROT[t]) {
-    const m = new THREE.Mesh(boxGeo, mat(COLORS[t]));
+    const m = new THREE.Mesh(boxGeo, mat(COLORS[t], skin));
     m.castShadow = true; pieceGroup.add(m); piece.meshes.push(m);
   }
   for (const [cx,cy] of ROT[t]) {
@@ -211,7 +318,7 @@ function hardDrop(){
 }
 function doHold(){
   if (!piece || clearing || !canHold) return;
-  const prev = holdType; holdType = piece.type; canHold = false;
+  const prev = holdType; holdType = { type:piece.type, skin:piece.skin }; canHold = false;
   spawn(prev === null ? undefined : prev);
   drawPreview('hold', holdType);
 }
@@ -220,7 +327,7 @@ function lock() {
   let topOut = false;
   for (const [c,r] of cellsOf(piece)) {
     if (r < 0) { topOut = true; continue; }
-    const m = new THREE.Mesh(boxGeo, mat(COLORS[piece.type]));
+    const m = new THREE.Mesh(boxGeo, mat(COLORS[piece.type], piece.skin));
     m.position.copy(pos(c,r)); m.castShadow = m.receiveShadow = true;
     boardGroup.add(m); board[r][c] = { mesh:m };
   }
@@ -254,18 +361,19 @@ function gameOver(){ state = 'over'; showOverlay('Игра окончена', '�
 
 /* ================= HUD ================= */
 const $ = id => document.getElementById(id);
-function drawPreview(id, type) {
+function drawPreview(id, item) {
   const box = $(id); box.innerHTML = '';
   const cells = [];
-  if (type) for (const [x,y] of SHAPES[type].c) {
-    const ox = (4 - SHAPES[type].n) >> 1, oy = (4 - SHAPES[type].n) >> 1;
+  if (item) for (const [x,y] of SHAPES[item.type].c) {
+    const ox = (4 - SHAPES[item.type].n) >> 1, oy = (4 - SHAPES[item.type].n) >> 1;
     cells.push((y+oy)*4 + (x+ox));
   }
   for (let i = 0; i < 16; i++) {
     const el = document.createElement('i');
     if (cells.includes(i)) {
-      const hex = '#' + COLORS[type].toString(16).padStart(6,'0');
-      el.style.background = hex; el.style.boxShadow = '0 0 10px ' + hex;
+      const hex = hexOf(COLORS[item.type]);
+      el.style.background = hex; el.style.backgroundImage = `url(${skinURL(COLORS[item.type], item.skin)})`;
+      el.style.backgroundSize = 'cover'; el.style.boxShadow = '0 0 10px ' + hex;
     }
     box.appendChild(el);
   }
